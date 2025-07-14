@@ -7,11 +7,13 @@ import os
 from google import genai
 from google.genai import types
 from typing import Optional
+import dotenv
 
 router = APIRouter()
 
 # === Configure Gemini ===
-os.environ['GOOGLE_API_KEY'] = 'AIzaSyASmUmKUvj_cLPXCQHDwoAxEYG3uFd1b6w'  # replace with your actual key
+dotenv.load_dotenv()
+GROQ_API_KEY = os.getenv("GOOGLE_API_KEY")
 client = genai.Client()
 
 @router.post("/generate-image/")
