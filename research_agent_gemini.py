@@ -114,6 +114,7 @@
 
 
 
+
 # Add memory component to the code
 # ADD URL INFO
 # MAKE IT MORE BETTER
@@ -156,10 +157,11 @@ llm = ChatGroq(
 # === Agent State ===
 class AgentState(TypedDict):
     query: str
-    engine: str  # ✅ Added
+    engine: str 
     subtasks: str
     research: str
     summary: str
+    history: str
 
 # === Search Engines ===
 def duckduckgo_search(query: str) -> str:
@@ -212,17 +214,27 @@ def google_search_serper(query: str) -> str:
 
 # === Planner Agent ===
 planner_prompt = ChatPromptTemplate.from_messages([
-    ("system", "You are a planner who breaks down research into subtasks."),
-    ("human", "Break this research into subtasks:\n\n{query}")
+    ("system", "You are a planner who breaks down research into subtasks using past context."),
+    ("human", "Context so far:\n{history}\n\nNow break this research question into subtasks:\n{query}")
 ])
 planner_node: Runnable = planner_prompt | llm | StrOutputParser()
 def planner(state: AgentState):
-    subtasks = planner_node.invoke({"query": state["query"]})
+    # prompt_input = f"""Past context:\n{state.get('history', '')}
+
+    #     Now, break this research into subtasks:\n\n{state['query']}
+    # """
+    # subtasks = planner_node.invoke({"query": prompt_input})
+    subtasks = planner_node.invoke({
+        "query": state["query"],
+        "history": state.get("history", "")
+    })  
     return {"subtasks": subtasks}
+
 
 # === Researcher Agent ===
 def researcher(state: AgentState):
-    query = state["query"]
+    # query = f"{state['query']} \n\n(Past context: {state.get('history', '')})"
+    query = f"{state.get('history', '')}\n\nFollow-up: {state['query']}"
     engine = state["engine"].lower()
 
     if engine == "bing":
@@ -236,13 +248,28 @@ def researcher(state: AgentState):
 
 # === Summarizer Agent ===
 summarizer_prompt = ChatPromptTemplate.from_messages([
-    ("system", "You summarize research into clean bullet points."),
-    ("human", "Summarize this research:\n\n{research}")
+    ("system", "You summarize research into clean bullet points, considering previous context."),
+    ("human", "Past context:\n{history}\n\nNew research to summarize:\n{research}")
 ])
 summarizer_node: Runnable = summarizer_prompt | llm | StrOutputParser()
 def summarizer(state: AgentState):
-    summary = summarizer_node.invoke({"research": state["research"]})
-    return {"summary": summary}
+    full_context = f"""Previous context:\n{state.get('history', '')}
+
+        New Research:\n{state['research']}
+    """
+    # summary = summarizer_node.invoke({"research": full_context})
+    summary = summarizer_node.invoke({
+        "research": state["research"],
+        "history": state.get("history", "")
+    })
+
+    # Append current session to memory
+    # new_history = state.get("history", "") + f"\n\nUser: {state['query']}\nSummary: {summary}\n"
+    previous = state.get("history", "")
+    new_entry = f"🧠 User: {state['query']}\n📄 Summary:\n{summary}\n"
+    new_history = f"{previous}\n\n{new_entry}"
+
+    return {"summary": summary, "history": new_history}
 
 # === Build Graph ===
 workflow = StateGraph(AgentState)
@@ -259,6 +286,7 @@ graph = workflow.compile()
 
 # === Main Run Loop ===
 if __name__ == "__main__":
+    history = ""
     while True:
         query = input("\n💬 What do you want to research? (type 'exit' to quit): ")
         if query.lower() == "exit":
@@ -269,5 +297,11 @@ if __name__ == "__main__":
             print("❌ Invalid engine. Defaulting to DuckDuckGo.")
             engine = "duckduckgo"
 
-        result = graph.invoke({"query": query, "engine": engine})
+        result = graph.invoke({
+            "query": query,
+            "engine": engine,
+            "history": history
+        })
+
+        history = result["history"]  # 🧠 Preserve updated memory
         print("\n📄 Final Summary:\n", result["summary"])
